@@ -56,6 +56,7 @@ set(SOURCES
 	hidreport.cpp
 	sparse.cpp
 	bmap.cpp
+	ocp.cpp
 )
 
 if (APPLE)
