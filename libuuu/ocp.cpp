@@ -467,7 +467,7 @@ int OCPBootCmd::run(CmdCtx *ctx)
 		return -1;
 
 	/* Wall-clock timeout for FIFO space polling: 5 seconds per chunk */
-	const auto FIFO_POLL_TIMEOUT = std::chrono::seconds(5);
+	const auto FIFO_POLL_TIMEOUT = std::chrono::seconds(15);
 
 	size_t offset = 0;
 	while (offset < total)
@@ -509,6 +509,10 @@ int OCPBootCmd::run(CmdCtx *ctx)
 
 		offset += chunk;
 	}
+
+	OCPRecoveryCmd recovery("");
+	if (recovery.run(ctx))
+		return -1;
 
 	/* Final progress notification */
 	uuu_notify nt;
