@@ -85,7 +85,7 @@
 	(LIBUSB_ENDPOINT_IN  | LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE)
 
 /* USB control transfer timeout (ms) */
-#define OCP_CTRL_TIMEOUT        5000
+#define OCP_CTRL_TIMEOUT        15000
 
 /*
  * PROT_CAP agent_caps bit definitions (bytes 10-11, spec section 9.3).
