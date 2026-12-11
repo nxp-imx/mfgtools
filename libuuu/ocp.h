@@ -404,6 +404,7 @@ public:
 
 private:
 	std::string m_filename;
+	bool        m_bskipfhdr = false;
 };
 
 /*

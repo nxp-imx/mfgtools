@@ -10,6 +10,10 @@ SDP: boot -f _flexspi.bin
 # i.MX8QXP, i.MX8QM, skip QSPI header
 SDPS: boot -f _flexspi.bin -skipfhdr
 
+# This command will be run when ROM supports the OCP recovery protocol
+# i.MX94/i.MX943, skip QSPI header
+OCP: boot -f _flexspi.bin -skipfhdr
+
 # These commands will be run when use SPL and will be skipped if no spl
 # SDPU will be deprecated. please use SDPV instead of SDPU
 # {

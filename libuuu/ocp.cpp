@@ -63,6 +63,7 @@
 #include "libcomm.h"
 #include "liberror.h"
 #include "libuuu.h"
+#include "rominfo.h"
 
 extern "C" {
 #include "libusb.h"
@@ -437,6 +438,7 @@ OCPBootCmd::OCPBootCmd(const char *p) : CmdBase(p)
 {
 	insert_param_info("BOOT", nullptr,       Param::Type::e_null);
 	insert_param_info("-f",   &m_filename,   Param::Type::e_string_filename);
+	insert_param_info("-skipfhdr", &m_bskipfhdr, Param::Type::e_bool);
 }
 
 int OCPBootCmd::run(CmdCtx *ctx)
@@ -455,79 +457,101 @@ int OCPBootCmd::run(CmdCtx *ctx)
 	if (!db)
 		return -1;
 
+	size_t start = 0;
+	if (m_bskipfhdr)
+		start = GetFlashHeaderSize(db, 0);
+
 	void *h = get_devhandle(ctx);
 	if (!h) { set_last_err_string("OCP: invalid device handle"); return -1; }
 
-	OCPBase ocp(h);
-
 	size_t total = db->size();
 
-	/* Write RECOVERY_CTRL + INDIRECT_FIFO_CTRL to initiate the transfer */
-	if (ocp.StartRecovery(static_cast<uint32_t>(total)))
-		return -1;
+	do {
+		/* Trim the buffer to the container's own actual size, the same way
+		 * SDP/SDPS already do. Without this, a container that ends with an
+		 * FCB-copy image (added via mkimage_imx8 -fcb, for a flash.bin that
+		 * also carries a QSPI boot header) causes the device to stop
+		 * draining the INDIRECT FIFO partway through that trailing image,
+		 * since that image is meant to be read back from flash on a real
+		 * QSPI/SD boot, not streamed live over OCP. */
+		size_t each_c_total = GetContainerActualSize(db, start, false, false);
 
-	/* Wall-clock timeout for FIFO space polling: 5 seconds per chunk */
-	const auto FIFO_POLL_TIMEOUT = std::chrono::seconds(15);
+		OCPBase ocp(h);
 
-	size_t offset = 0;
-	while (offset < total)
-	{
-		/* Poll FIFO status to determine how many bytes are safe to send */
-		OCPFifoStatus fs;
+		/* Write RECOVERY_CTRL + INDIRECT_FIFO_CTRL to initiate the transfer */
+		if (ocp.StartRecovery(static_cast<uint32_t>(each_c_total)))
+			return -1;
+
+		/* Wall-clock timeout for FIFO space polling: 5 seconds per chunk */
+		const auto FIFO_POLL_TIMEOUT = std::chrono::seconds(15);
+
+		/* The device may be busy executing a loaded component (for example
+		 * DDR training) and briefly stop answering EP0 control transfers.
+		 * Treat a failed status read the same as "not ready yet" and keep
+		 * polling within the same deadline, instead of aborting on the
+		 * first transient libusb error. */
+		size_t offset = 0;
+		while (offset < each_c_total)
+		{
+			/* Poll FIFO status to determine how many bytes are safe to send */
+			OCPFifoStatus fs;
+			auto deadline = std::chrono::steady_clock::now() + FIFO_POLL_TIMEOUT;
+			for (;;)
+			{
+				if (ocp.GetFifoStatus(&fs) == 0 && fs.available_dwords() > 0)
+					break;
+				if (std::chrono::steady_clock::now() >= deadline)
+				{
+					set_last_err_string("OCP BOOT: FIFO full, timeout waiting for space");
+					return -1;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			}
+
+			/* Limit chunk to available FIFO space and device max-transfer size */
+			size_t avail = (size_t)fs.available_dwords() * 4;
+			size_t max_t = (size_t)fs.max_transfer_dwords * 4;
+			if (max_t == 0)
+				max_t = 4096; /* fallback if device reports 0 */
+
+			size_t chunk = each_c_total - offset;
+			if (chunk > avail)   chunk = avail;
+			if (chunk > max_t)   chunk = max_t;
+
+			uuu_notify nt;
+			nt.type = uuu_notify::NOTIFY_TRANS_POS;
+			nt.total = total;
+			nt.index = offset;
+			call_notify(nt);
+
+			if (ocp.FifoWrite(db->data() + start + offset, static_cast<uint32_t>(chunk)))
+				return -1;
+
+			offset += chunk;
+		}
+
+		OCPDeviceStatus ds;
 		auto deadline = std::chrono::steady_clock::now() + FIFO_POLL_TIMEOUT;
 		for (;;)
 		{
-			if (ocp.GetFifoStatus(&fs))
+			if (ocp.GetDeviceStatus(&ds))
 				return -1;
-			if (fs.available_dwords() > 0)
+			if (ds.status == REC_PENDING)
 				break;
 			if (std::chrono::steady_clock::now() >= deadline)
 			{
-				set_last_err_string("OCP BOOT: FIFO full, timeout waiting for space");
+				set_last_err_string("OCP BOOT: timeout waiting for wait status to REC_PENDING");
 				return -1;
 			}
 		}
 
-		/* Limit chunk to available FIFO space and device max-transfer size */
-		size_t avail = (size_t)fs.available_dwords() * 4;
-		size_t max_t = (size_t)fs.max_transfer_dwords * 4;
-		if (max_t == 0)
-			max_t = 4096; /* fallback if device reports 0 */
-
-		size_t chunk = total - offset;
-		if (chunk > avail)   chunk = avail;
-		if (chunk > max_t)   chunk = max_t;
-
-		uuu_notify nt;
-		nt.type  = uuu_notify::NOTIFY_TRANS_POS;
-		nt.total = total;
-		nt.index = offset;
-		call_notify(nt);
-
-		if (ocp.FifoWrite(db->data() + offset, static_cast<uint32_t>(chunk)))
+		OCPRecoveryCmd recovery("");
+		if (recovery.run(ctx))
 			return -1;
 
-		offset += chunk;
-	}
+		start += each_c_total;
 
-	OCPDeviceStatus ds;
-	auto deadline = std::chrono::steady_clock::now() + FIFO_POLL_TIMEOUT;
-	for (;;)
-	{
-		if (ocp.GetDeviceStatus(&ds))
-			return -1;
-		if (ds.status == REC_PENDING)
-			break;
-		if (std::chrono::steady_clock::now() >= deadline)
-		{
-			set_last_err_string("OCP BOOT: timeout waiting for wait status to REC_PENDING");
-			return -1;
-		}
-	}
-
-	OCPRecoveryCmd recovery("");
-	if (recovery.run(ctx))
-		return -1;
+	} while ( start < total);
 
 	/* Final progress notification */
 	uuu_notify nt;
