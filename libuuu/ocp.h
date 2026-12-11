@@ -215,6 +215,8 @@ struct OCPDeviceStatus {
 	uint8_t  reserved[3];
 };
 
+#define REC_PENDING 0x4
+
 /*
  * OCP_CMD_DEVICE_RESET register layout (2 bytes, WO).
  * Section 5.5.  Written with wLength=2.

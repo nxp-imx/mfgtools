@@ -510,6 +510,21 @@ int OCPBootCmd::run(CmdCtx *ctx)
 		offset += chunk;
 	}
 
+	OCPDeviceStatus ds;
+	auto deadline = std::chrono::steady_clock::now() + FIFO_POLL_TIMEOUT;
+	for (;;)
+	{
+		if (ocp.GetDeviceStatus(&ds))
+			return -1;
+		if (ds.status == REC_PENDING)
+			break;
+		if (std::chrono::steady_clock::now() >= deadline)
+		{
+			set_last_err_string("OCP BOOT: timeout waiting for wait status to REC_PENDING");
+			return -1;
+		}
+	}
+
 	OCPRecoveryCmd recovery("");
 	if (recovery.run(ctx))
 		return -1;
