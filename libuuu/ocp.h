@@ -280,14 +280,16 @@ struct OCPHwStatus {
 };
 
 /*
- * OCP_CMD_INDIRECT_FIFO_CTRL register layout (8 bytes, RW).
- * Section 6.4.  Written before streaming image data.
+ * OCP_CMD_INDIRECT_FIFO_CTRL register layout
  */
 struct OCPFifoCtrl {
-	uint32_t image_size;        /* Total image size in bytes */
-	uint16_t ctrl_flags;        /* OCP_FIFO_RESET etc. */
-	uint16_t reserved;
+	uint8_t cms;
+	uint8_t reset;
+	uint32_t image_size;
 };
+
+#define OCP_FIFO_CTRL_RESET	0x1
+#define OCP_FIFO_CTRL_IDLE	0
 
 #pragma pack()
 

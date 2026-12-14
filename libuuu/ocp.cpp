@@ -270,9 +270,9 @@ int OCPBase::StartRecovery(uint32_t image_size)
 		return -1;
 
 	OCPFifoCtrl fc;
-	fc.image_size  = image_size;
-	fc.ctrl_flags  = OCP_FIFO_RESET;
-	fc.reserved    = 0;
+	fc.cms = 0;
+	fc.reset = OCP_FIFO_CTRL_RESET;
+	fc.image_size = image_size;
 	return WriteCmd(OCP_CMD_INDIRECT_FIFO_CTRL, &fc, sizeof(fc));
 }
 
